@@ -277,6 +277,35 @@ Home Assistant history gives the timeline).
 
 ---
 
+### Issue: Car stays capped below the accepted limit (ISO 15118 renegotiation)
+
+**Symptoms:**
+- A load-balancing automation raises the limit, the wallbox **accepts** every
+  `SetChargingProfile`, and `GetCompositeSchedule` reports the new (higher) limit,
+  but the car keeps drawing a lower current (seen around ~14–15 A).
+- Lowering works; raising back up afterwards does not reach the car.
+- The session opened with a `NotifyEVChargingNeeds` (EV max current reported, e.g. 32 A).
+
+**Cause:** this is **not** the wallbox ignoring the profile and **not** an OCPP
+problem — the wallbox applies and reports the new limit correctly. It is the
+**ISO 15118-2** current negotiation between the wallbox and the car. After a large
+and sustained downward change (for example 20 A → 12 A held for ~2 minutes), the
+upward renegotiation does not propagate to the car, so it stays pinned at the lower
+current even though every later profile is accepted. There is nothing the CSMS can
+send over OCPP to push the car above what it is drawing.
+
+**Workaround:** in the wallbox installer app, disable **"Allow charging with
+ISO15118-2"**. The wallbox then falls back to **IEC 61851** (PWM duty-cycle control).
+With ISO 15118-2 off, the session starts without `NotifyEVChargingNeeds` and the car
+follows every limit up and down. A full overnight session with ~433 accepted
+profiles tracked every change (20 A → 18.8 A, 18 A → 17.0 A, 15 A → 14.3 A,
+14 A → 13.6 A) with zero rejections.
+
+This only matters for setups that actively change the limit mid-session (load
+balancing / dynamic charging). A static limit is unaffected.
+
+---
+
 ### Issue: Stuck Transaction / Cannot Start Charging
 
 **Symptoms:**
