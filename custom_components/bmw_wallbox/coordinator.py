@@ -534,6 +534,12 @@ class WallboxChargePoint(cp):
         if event_type == "Ended":
             for key in ("current", "power", "current_l1", "current_l2", "current_l3"):
                 self.coordinator.data[key] = 0
+            # A session that ended paused leaves the 0 A TxDefaultProfile
+            # installed, which would start the next session at 0 A (issue #36).
+            if self.coordinator._pause_profile_installed:
+                asyncio.create_task(
+                    self.coordinator.async_restore_limit_after_paused_session()
+                )
 
         # Trigger update
         self.coordinator.async_set_updated_data(self.coordinator.data)
@@ -685,6 +691,10 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         self._call_lock = asyncio.Lock()
         # Serialises whole limit-change sequences (see async_set_current_limit).
         self._limit_lock = asyncio.Lock()
+        # True while the 0 A pause is the installed TxDefaultProfile (issue #36).
+        # A TxDefaultProfile also applies to every future transaction, so a
+        # session that ends paused must not leave 0 A for the next plug-in.
+        self._pause_profile_installed = False
 
         # Initialize data
         self.data: dict[str, Any] = {
@@ -1356,6 +1366,7 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
                 )
 
             if response.status == "Accepted":
+                self._pause_profile_installed = True
                 result["success"] = True
                 result["message"] = "Charging paused"
                 result["action"] = "paused"
@@ -1519,6 +1530,8 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         status_str = str(response.status)
         accepted = status_str == "Accepted" or "accepted" in status_str.lower()
         if accepted:
+            if profile_id == 998 and limit > 0:
+                self._pause_profile_installed = False
             _LOGGER.info("✅ %s set to %sA - accepted by wallbox", purpose, limit)
         else:
             # Surface the wallbox's own reason for the rejection - essential to
@@ -1643,6 +1656,34 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
             return
         _LOGGER.info("🚀 Transaction started - applying %sA immediately", limit)
         await self.async_set_current_limit(limit)
+
+    async def async_restore_limit_after_paused_session(self) -> None:
+        """Replace the 0 A pause TxDefaultProfile once its session has ended.
+
+        Only runs after a session ended while paused (issue #36); the normal
+        flow is untouched. With no transaction active this is the same idle
+        TxDefaultProfile install as _apply_default_limit_on_connect.
+        """
+        if not self.charge_point or not self._pause_profile_installed:
+            return
+        limit = self.data.get("current_limit")
+        if not limit:
+            return
+        _LOGGER.info(
+            "Session ended while paused - restoring TxDefaultProfile to %sA so "
+            "the next session does not start at 0A",
+            limit,
+        )
+        try:
+            await self._send_charging_profile(
+                float(limit),
+                purpose=ChargingProfilePurposeEnumType.tx_default_profile,
+                profile_id=998,
+                stack_level=0,
+            )
+        except Exception as err:
+            # Best-effort - Start charging and a limit change still restore it.
+            _LOGGER.warning("Could not restore TxDefaultProfile after pause: %s", err)
 
     async def _apply_default_limit_on_connect(self) -> None:
         """Install the TxDefaultProfile after the wallbox connects (issue #15).
