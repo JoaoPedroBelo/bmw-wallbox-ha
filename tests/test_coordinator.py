@@ -1203,6 +1203,7 @@ async def test_apply_default_limit_on_connect_skips_active_transaction(coordinat
     coordinator.data["current_limit"] = 10.0
     sent = AsyncMock(return_value=True)
     coordinator._send_charging_profile = sent
+    coordinator.async_get_composite_schedule = AsyncMock(return_value=10.0)
 
     with patch("asyncio.sleep", new=AsyncMock()):
         await coordinator._apply_default_limit_on_connect()
