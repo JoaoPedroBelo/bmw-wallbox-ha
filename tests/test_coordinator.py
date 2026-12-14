@@ -1210,6 +1210,97 @@ async def test_apply_default_limit_on_connect_skips_active_transaction(coordinat
     sent.assert_not_called()
 
 
+async def test_reconnect_into_session_adopts_enforced_limit(coordinator):
+    """After a reconnect into a running session the slider shows the box limit.
+
+    current_limit is reset to the configured maximum on (re)start; without
+    adopting the enforced limit the slider claims a limit the car is not on.
+    """
+    coordinator.charge_point = MagicMock()
+    coordinator.current_transaction_id = "tx-live"
+    coordinator.data["current_limit"] = 32
+    coordinator._send_charging_profile = AsyncMock(return_value=True)
+    coordinator.async_get_composite_schedule = AsyncMock(return_value=25.0)
+
+    with patch("asyncio.sleep", new=AsyncMock()):
+        await coordinator._apply_default_limit_on_connect()
+
+    coordinator._send_charging_profile.assert_not_called()
+    assert coordinator.data["current_limit"] == 25
+
+
+async def test_reconnect_into_paused_session_keeps_limit(coordinator):
+    """A 0 A (paused) schedule is a pause, not a limit to adopt."""
+    coordinator.charge_point = MagicMock()
+    coordinator.current_transaction_id = "tx-live"
+    coordinator.data["current_limit"] = 16
+    coordinator._send_charging_profile = AsyncMock(return_value=True)
+    coordinator.async_get_composite_schedule = AsyncMock(return_value=0.0)
+
+    with patch("asyncio.sleep", new=AsyncMock()):
+        await coordinator._apply_default_limit_on_connect()
+
+    assert coordinator.data["current_limit"] == 16
+
+
+async def test_reconnect_keeps_limit_requested_before_recovery(coordinator):
+    """A limit requested before the session was recovered is not overwritten."""
+    coordinator.charge_point = MagicMock()
+    coordinator.current_transaction_id = "tx-live"
+    coordinator.data["current_limit"] = 6
+    coordinator.limit_pending = True
+    coordinator.async_get_composite_schedule = AsyncMock(return_value=25.0)
+
+    with patch("asyncio.sleep", new=AsyncMock()):
+        await coordinator._apply_default_limit_on_connect()
+
+    coordinator.async_get_composite_schedule.assert_not_called()
+    assert coordinator.data["current_limit"] == 6
+
+
+async def test_poll_sends_limit_requested_before_recovery(coordinator):
+    """The poll sends a pending limit once the session is known."""
+    coordinator.charge_point = MagicMock()
+    coordinator.current_transaction_id = "tx-live"
+    coordinator.data["current_limit"] = 6
+    coordinator.limit_pending = True
+    coordinator.async_set_current_limit = AsyncMock(return_value=True)
+    coordinator.async_trigger_meter_values = AsyncMock(return_value=True)
+    coordinator.async_get_composite_schedule = AsyncMock(return_value=6.0)
+
+    await coordinator._async_update_data()
+
+    coordinator.async_set_current_limit.assert_called_once_with(6)
+    assert coordinator.limit_pending is False
+
+
+async def test_poll_pending_limit_rejected_adopts_enforced(coordinator):
+    """A rejected pending limit is tried once, then the slider shows the truth."""
+    coordinator.charge_point = MagicMock()
+    coordinator.current_transaction_id = "tx-live"
+    coordinator.data["current_limit"] = 6
+    coordinator.limit_pending = True
+    coordinator.async_set_current_limit = AsyncMock(return_value=False)
+    coordinator.async_trigger_meter_values = AsyncMock(return_value=True)
+    coordinator.async_get_composite_schedule = AsyncMock(return_value=25.0)
+
+    await coordinator._async_update_data()
+    await coordinator._async_update_data()
+
+    coordinator.async_set_current_limit.assert_called_once_with(6)
+    assert coordinator.data["current_limit"] == 25
+
+
+async def test_accepted_limit_clears_pending(coordinator):
+    """Any accepted limit clears the pending flag."""
+    coordinator.charge_point = MagicMock()
+    coordinator.limit_pending = True
+    coordinator._send_charging_profile = AsyncMock(return_value=True)
+
+    assert await coordinator.async_set_current_limit(10) is True
+    assert coordinator.limit_pending is False
+
+
 async def test_apply_default_limit_on_connect_when_idle(coordinator):
     """With no active session, still pre-install the limit (issue #15)."""
     coordinator.charge_point = MagicMock()
