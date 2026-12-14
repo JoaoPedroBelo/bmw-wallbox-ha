@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.3] - 2026-12-14
+
+### Fixed
+
+- **A current limit set while the integration reconnects is no longer lost.**
+
+  - *Impact:* After an integration reload or OCPP reconnect during a charging session
+    (e.g. a scheduled TLS certificate reload), a limit set in the seconds before the
+    running session was recovered was stored but never sent, and since 2.0.2 nothing
+    re-sends a profile into a running session. The slider then showed a limit the car
+    was not on: measured live, 6 A shown for 31 minutes while the car drew 23.7 A.
+  - *Fix:* A limit requested while no session is known is marked pending and sent once
+    as soon as the session is recovered. If no limit was requested, the slider adopts
+    the limit the wallbox is actually enforcing (`GetCompositeSchedule`) instead of
+    the configured maximum. A rejected pending limit is not retried on every poll; the
+    slider then shows the enforced limit.
+
 ## [2.0.2] - 2026-11-25
 
 ### Changed

@@ -685,6 +685,11 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         self._call_lock = asyncio.Lock()
         # Serialises whole limit-change sequences (see async_set_current_limit).
         self._limit_lock = asyncio.Lock()
+        # True when a limit was requested while no transaction was known (e.g.
+        # during the seconds after an OCPP reconnect, before the running session
+        # is recovered). The poll sends it once the session is known, so the
+        # request is not silently dropped while the wallbox keeps the old limit.
+        self.limit_pending = False
 
         # Initialize data
         self.data: dict[str, Any] = {
@@ -765,6 +770,15 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         # Some wallboxes don't include meter_value in TransactionEvent messages,
         # so we can't rely purely on push-based updates.
         if self.charge_point and self.current_transaction_id:
+            if self.limit_pending and self.data.get("current_limit"):
+                # One attempt only: a rejected profile is not retried every poll.
+                self.limit_pending = False
+                _LOGGER.info(
+                    "Sending %sA requested before the session was recovered",
+                    self.data["current_limit"],
+                )
+                if not await self.async_set_current_limit(self.data["current_limit"]):
+                    await self._adopt_enforced_limit()
             await self.async_trigger_meter_values()
             # Read the limit the wallbox is actually enforcing (issue #25) so
             # sensor.enforced_current_limit reflects the truth, not the request.
@@ -1615,6 +1629,7 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
             if ok:
                 # Track the new limit for future start/resume/connect operations
                 self.data["current_limit"] = limit
+                self.limit_pending = False
                 self.async_set_updated_data(self.data)
                 return True
 
@@ -1669,6 +1684,8 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
                     "already active, its limit still applies",
                     self.current_transaction_id,
                 )
+                if not self.limit_pending:
+                    await self._adopt_enforced_limit()
                 return
             await asyncio.sleep(0.5)
         limit = self.data.get("current_limit")
@@ -1684,6 +1701,20 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         except Exception as err:
             # Best-effort - never let this block the connection handler.
             _LOGGER.warning("Could not install TxDefaultProfile on connect: %s", err)
+
+    async def _adopt_enforced_limit(self) -> None:
+        """Align ``current_limit`` with the limit the wallbox is enforcing.
+
+        After a reconnect into a running session nothing is re-sent, but
+        ``current_limit`` was reset to the configured maximum when the
+        integration (re)started. Without this the slider shows a limit the car
+        is not on, and a load balancer that reads it acts on a wrong value.
+        A 0 A (paused) schedule is not adopted: it is a pause, not a limit.
+        """
+        enforced = await self.async_get_composite_schedule()
+        if enforced and enforced > 0 and not self.limit_pending:
+            self.data["current_limit"] = int(enforced)
+            self.async_set_updated_data(self.data)
 
     async def async_trigger_meter_values(self) -> bool:
         """Trigger wallbox to send meter values immediately.

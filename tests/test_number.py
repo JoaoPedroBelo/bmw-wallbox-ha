@@ -86,6 +86,8 @@ async def test_current_limit_set_without_transaction(
 
     # Should NOT call async_set_current_limit since there's no active transaction
     mock_coordinator.async_set_current_limit.assert_not_called()
+    # ...but marks it pending so it is sent once a session is known
+    assert mock_coordinator.limit_pending is True
 
 
 async def test_current_limit_device_info(

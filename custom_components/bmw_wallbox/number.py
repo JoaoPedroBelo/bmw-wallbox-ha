@@ -123,6 +123,10 @@ class BMWWallboxCurrentLimitNumber(CoordinatorEntity, NumberEntity):
                     int_value,
                     previous_value,
                 )
+        else:
+            # No session known yet (idle, or just reconnected and the running
+            # session not recovered): send it as soon as a session is known.
+            self.coordinator.limit_pending = True
 
 
 class BMWWallboxLedBrightnessNumber(CoordinatorEntity, NumberEntity):
