@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.4] - 2026-12-14
+
+### Fixed
+
+- **A session that ended while paused no longer leaves the next plug-in capped at 0 A.**
+
+  - *Impact:* Pausing installs a 0 A `TxDefaultProfile`, which also applies to every
+    later transaction. If a session ended while paused, the next plug-in started at
+    0 A and never charged until a limit was set by hand (reported on #36 with an
+    ISO 15118 BMW X5).
+  - *Fix:* When a transaction ends with the pause profile still installed, the
+    configured current limit is restored as the `TxDefaultProfile` so the next session
+    starts at the limit, not at 0 A.
+
 ## [2.0.3] - 2026-12-14
 
 ### Fixed
