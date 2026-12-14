@@ -18,7 +18,9 @@ if echo "$COMMAND" | grep -qE '\-\-no-verify'; then
   exit 2
 fi
 
-if echo "$COMMAND" | grep -qE 'git\s+commit\s.*\b-[a-zA-Z]*n'; then
+# A short-flag cluster containing n (-n, -anm) as its own word; hyphenated
+# words inside a commit message (e.g. "on-connect") must not match.
+if echo "$COMMAND" | grep -qE 'git[[:space:]]+commit([[:space:]].*)?[[:space:]]-[a-zA-Z]*n[a-zA-Z]*([[:space:]]|$)'; then
   echo "Blocked: -n flag on git commit bypasses pre-commit hooks. Remove it and fix the underlying issue instead." >&2
   exit 2
 fi
