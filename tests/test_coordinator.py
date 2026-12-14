@@ -882,6 +882,74 @@ async def test_transaction_event_ended_resets_live_readings(charge_point):
     assert data["current_l1"] == 0
 
 
+async def test_paused_session_end_restores_default_limit(coordinator):
+    """A session that ends paused must not leave 0 A for the next one (issue #36)."""
+    mock_charge_point = MagicMock()
+    mock_charge_point.call = AsyncMock(return_value=MagicMock(status="Accepted"))
+    coordinator.charge_point = mock_charge_point
+    coordinator.current_transaction_id = "tx-1"
+    coordinator.data["power"] = 7000.0
+    coordinator.data["current_limit"] = 16
+
+    await coordinator.async_pause_charging()
+    assert coordinator._pause_profile_installed is True
+    paused = _set_profile_messages(mock_charge_point.call)[-1].charging_profile
+    assert paused.charging_schedule[0].charging_schedule_period[0].limit == 0.0
+
+    charge_point = WallboxChargePoint("CP", MagicMock(), coordinator)
+    await charge_point.on_transaction_event(
+        event_type="Ended",
+        timestamp=datetime.utcnow().isoformat(),
+        trigger_reason="EVCommunicationLost",
+        seq_no=99,
+        transaction_info={"transaction_id": "tx-1", "charging_state": "Idle"},
+    )
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    restored = _set_profile_messages(mock_charge_point.call)[-1].charging_profile
+    assert restored.id == 998
+    assert restored.charging_profile_purpose == "TxDefaultProfile"
+    assert restored.charging_schedule[0].charging_schedule_period[0].limit == 16.0
+    assert coordinator._pause_profile_installed is False
+
+
+async def test_unpaused_session_end_sends_no_profile(coordinator):
+    """A session that ends while not paused sends nothing new (issue #36)."""
+    mock_charge_point = MagicMock()
+    mock_charge_point.call = AsyncMock(return_value=MagicMock(status="Accepted"))
+    coordinator.charge_point = mock_charge_point
+
+    charge_point = WallboxChargePoint("CP", MagicMock(), coordinator)
+    await charge_point.on_transaction_event(
+        event_type="Ended",
+        timestamp=datetime.utcnow().isoformat(),
+        trigger_reason="EVCommunicationLost",
+        seq_no=99,
+        transaction_info={"transaction_id": "tx-1", "charging_state": "Idle"},
+    )
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    assert _set_profile_messages(mock_charge_point.call) == []
+
+
+async def test_resume_clears_pause_flag(coordinator):
+    """Resuming replaces the 0 A profile, so a later end sends nothing (issue #36)."""
+    mock_charge_point = MagicMock()
+    mock_charge_point.call = AsyncMock(return_value=MagicMock(status="Accepted"))
+    coordinator.charge_point = mock_charge_point
+    coordinator.current_transaction_id = "tx-1"
+    coordinator.data["power"] = 7000.0
+
+    await coordinator.async_pause_charging()
+    # Patch create_task to avoid lingering tasks from delayed_refresh
+    with patch("asyncio.create_task"):
+        await coordinator.async_resume_charging(10)
+
+    assert coordinator._pause_profile_installed is False
+
+
 # ==============================================================================
 # CURRENT LIMIT TIMING TESTS (issue #15 - startup overshoot)
 # ==============================================================================
