@@ -127,7 +127,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$CLAUDE_CODE_REMOTE\" = \"true\" ] || exit 0; echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"deny\", \"message\": \"Nobody is watching this cloud session, so this request was refused instead of waiting. Do not retry it or work around it: use another way that needs no approval, or skip this step, carry on with the rest and say in your summary what was skipped and why.\"}}}'"
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" = \"true\" ] || exit 0; echo '{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"deny\", \"message\": \"Permission requests are refused in remote sessions. Do not retry it or work around it: use another way that needs no approval, or skip this step, carry on with the rest and say in your summary what was skipped and why.\"}}}'"
           }
         ]
       }

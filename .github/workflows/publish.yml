@@ -1,8 +1,7 @@
 name: Publish
 
 # A new version on main publishes itself: this creates the vX.Y.Z tag and starts
-# release.yml on it. Nobody pushes tags by hand, and the cloud sessions that maintain
-# this repository could not: they may only push their own branch.
+# release.yml on it. No tag is pushed by hand.
 
 on:
   push:
