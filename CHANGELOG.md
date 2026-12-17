@@ -5,9 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.5-beta.1] - 2026-12-17
+## [2.0.5] - 2026-12-17
 
-Pre-release for testing on #14. Not confirmed on real hardware yet.
+Not tested on real hardware: the change below is covered by the automated tests and
+the Delta Gen 4 simulator only.
 
 ### Changed
 
@@ -21,8 +22,9 @@ Pre-release for testing on #14. Not confirmed on real hardware yet.
     session without a lockout.
   - *Change:* pause (0 A) and resume now send a single `SetChargingProfile` that
     replaces id 998 in place, the same as a limit change. Nothing else changes.
-  - *Not verified:* the lockout is intermittent and the trigger is not proven. This
-    beta needs pause/resume cycles on a Delta Gen 4 to confirm it.
+  - *Not verified:* the lockout is intermittent and the trigger is not proven. It has
+    not been tried with pause/resume cycles on a real Delta Gen 4. If it comes back,
+    the reboot workaround in TROUBLESHOOTING.md still applies.
 
 ## [2.0.4] - 2026-12-14
 
