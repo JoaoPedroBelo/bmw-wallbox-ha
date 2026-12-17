@@ -277,6 +277,26 @@ Home Assistant history gives the timeline).
 
 ---
 
+### Issue: Every limit is rejected after a pause and a resume, until reboot (#14)
+
+**Symptoms:**
+- After pausing (0 A) and resuming, every new limit is `Rejected` and the slider
+  reverts. It lasts until the wallbox reboots or the session ends.
+- No OCPP command recovers it (other ids, stack levels and profile purposes were
+  all rejected in a live capture).
+
+**Status:** the trigger is not confirmed. Up to 2.0.4, pause and resume were the
+only paths that wiped every charging profile (`ClearChargingProfile`) in the middle
+of a session before installing a new one. Since 2.0.5 they replace the profile
+in place, like a normal limit change. This has not been confirmed on hardware yet.
+
+**Workaround:** an automation that presses `button.reboot_wallbox` when the
+enforced limit (`sensor.enforced_current_limit`) stays below the requested one for a
+couple of minutes. If it happens, debug logs (`custom_components.bmw_wallbox: debug`,
+`ocpp: debug`) covering the pause, the resume and the first rejection help most.
+
+---
+
 ### Issue: Car stays capped below the accepted limit (ISO 15118 renegotiation)
 
 **Symptoms:**

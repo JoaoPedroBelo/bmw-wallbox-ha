@@ -1300,6 +1300,15 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         Never reboots the wallbox on failure: an automatic reboot is a sledge-
         hammer, not a fix. Recovery via Reset stays a manual action (the Reboot
         button / async_reset_wallbox).
+
+        No ClearChargingProfile is sent before the 0 A profile, and none before
+        the resume either (issue #14). Pause and resume used to wipe every
+        profile mid-session and then install a new one; they were the only paths
+        that did. The "every limit is rejected until reboot" lockout seen on
+        2.0.2 (2026-12-13) came right after a pause and a resume, while the
+        plain in-place replacement of id 998 used by limit changes was accepted
+        hundreds of times per session. Pause and resume now use that same
+        in-place replacement. Not yet confirmed on hardware to stop the lockout.
         """
         _LOGGER.info("⏸️ PAUSE CHARGING - SetChargingProfile(0A)")
 
@@ -1335,14 +1344,8 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         )
 
         try:
-            # First clear ALL existing profiles to ensure clean state (like resume does)
-            _LOGGER.info("Clearing ALL charging profiles first...")
-            try:
-                clear_response = await self._ocpp_call(call.ClearChargingProfile())
-                _LOGGER.info("ClearChargingProfile response: %s", clear_response.status)
-            except Exception as e:
-                _LOGGER.debug("ClearChargingProfile failed (OK to ignore): %s", e)
-
+            # No ClearChargingProfile first: the 0 A profile replaces id 998 in
+            # place, exactly like a limit change (issue #14, see docstring).
             start_time = _profile_start_schedule()
 
             schedule = ChargingScheduleType(
@@ -1429,17 +1432,8 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         _LOGGER.info("Using transaction_id: %s", self.current_transaction_id)
 
         try:
-            # First clear ALL existing profiles to ensure clean state
-            _LOGGER.info("Clearing ALL charging profiles first...")
-            try:
-                # Clear without specifying ID = clear all profiles
-                clear_response = await self._ocpp_call(call.ClearChargingProfile())
-                _LOGGER.info(
-                    "ClearChargingProfile (all) response: %s", clear_response.status
-                )
-            except Exception as e:
-                _LOGGER.debug("ClearChargingProfile failed (OK to ignore): %s", e)
-
+            # No ClearChargingProfile first: the limit replaces the 0 A pause
+            # profile (id 998) in place (issue #14, see async_pause_charging).
             # TxDefaultProfile only (never a transaction-bound TxProfile): a
             # TxProfile gets stuck to a faulted transaction and orphans control.
             # See _run_limit_sequence.

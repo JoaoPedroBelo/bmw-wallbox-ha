@@ -950,6 +950,34 @@ async def test_resume_clears_pause_flag(coordinator):
     assert coordinator._pause_profile_installed is False
 
 
+async def test_pause_and_resume_send_no_clear_charging_profile(coordinator):
+    """Pause and resume replace id 998 in place, never clear-all first (issue #14).
+
+    They were the only paths that wiped every profile mid-session before
+    installing a new one, and the lockout seen on 2.0.2 followed a pause and a
+    resume. Both now send exactly one SetChargingProfile, like a limit change.
+    """
+    mock_cp = MagicMock()
+    mock_cp.call = AsyncMock(return_value=MagicMock(status="Accepted"))
+    coordinator.charge_point = mock_cp
+    coordinator.current_transaction_id = "tx-1"
+    coordinator.data["power"] = 7000.0
+    coordinator.data["charging_state"] = "Charging"
+    coordinator.async_trigger_meter_values = AsyncMock(return_value=True)
+
+    assert (await coordinator.async_pause_charging())["success"] is True
+    with patch("asyncio.create_task"):
+        assert (await coordinator.async_resume_charging(16))["success"] is True
+
+    sent = [type(c.args[0]).__name__ for c in mock_cp.call.call_args_list]
+    assert sent == ["SetChargingProfile", "SetChargingProfile"]
+    profiles = [m.charging_profile for m in _set_profile_messages(mock_cp.call)]
+    assert [p.id for p in profiles] == [998, 998]
+    assert [
+        p.charging_schedule[0].charging_schedule_period[0].limit for p in profiles
+    ] == [0.0, 16.0]
+
+
 # ==============================================================================
 # CURRENT LIMIT TIMING TESTS (issue #15 - startup overshoot)
 # ==============================================================================
