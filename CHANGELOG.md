@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.5-beta.1] - 2026-12-17
+
+Pre-release for testing on #14. Not confirmed on real hardware yet.
+
+### Changed
+
+- **Pause and resume no longer clear every charging profile first.**
+
+  - *Why:* the "every limit is rejected until the wallbox reboots" lockout (#14) came
+    back on 2.0.2 right after a 0 A pause and a resume. Pause and resume were the
+    only paths that sent `ClearChargingProfile` (clear all) in the middle of a
+    session before installing a new profile. Normal limit changes replace the same
+    `TxDefaultProfile` (id 998) in place and were accepted hundreds of times per
+    session without a lockout.
+  - *Change:* pause (0 A) and resume now send a single `SetChargingProfile` that
+    replaces id 998 in place, the same as a limit change. Nothing else changes.
+  - *Not verified:* the lockout is intermittent and the trigger is not proven. This
+    beta needs pause/resume cycles on a Delta Gen 4 to confirm it.
+
 ## [2.0.4] - 2026-12-14
 
 ### Fixed

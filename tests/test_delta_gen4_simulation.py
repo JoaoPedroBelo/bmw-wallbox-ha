@@ -369,8 +369,7 @@ async def test_issue14_pause_resume_cycle_survives_duplicate_quirk(sim_setup):
 
     assert await coordinator.async_set_current_limit(6.0) is True
 
-    # Pause: clear + TxProfile(0A) - a duplicate id 999 without the clear
-    # would poison the transaction.
+    # Pause: the 0 A TxDefaultProfile replaces id 998 in place.
     result = await coordinator.async_pause_charging()
     assert result["success"] is True
     assert result["action"] == "paused"
@@ -391,6 +390,36 @@ async def test_issue14_pause_resume_cycle_survives_duplicate_quirk(sim_setup):
     await _wait_for(lambda: sim.stored_default_limit == 6.0)
     assert sim.drawn_current() == 6.0
     assert sim.poisoned is False
+
+
+async def test_issue14_pause_resume_then_limit_changes_send_no_clear(sim_setup):
+    """The 2026-12-13 lockout sequence: 0 A pause, resume, then limit changes.
+
+    On 2.0.2 the first limit change after the resume was Rejected and every
+    later one too, until a reboot. Pause and resume no longer wipe all profiles
+    mid-session; the whole sequence is in-place replacements of id 998, the
+    same pattern every ordinary limit change uses.
+    """
+    sim, coordinator = sim_setup
+    await _start_session(sim, coordinator)
+    coordinator.data["power"] = 4000.0
+    sim.sent_actions.clear()
+
+    result = await coordinator.async_pause_charging()
+    assert result["action"] == "paused"
+    await sim.send_transaction_event("Updated", "SuspendedEVSE", seq_no=2)
+    await _wait_for(lambda: coordinator.data.get("charging_state") == "SuspendedEVSE")
+    coordinator.data["power"] = 0
+
+    assert (await coordinator.async_resume_charging(6.0))["success"] is True
+    await sim.send_transaction_event("Updated", "Charging", seq_no=3)
+    await _wait_for(lambda: coordinator.data.get("charging_state") == "Charging")
+
+    for amps in (23.0, 24.0):
+        assert await coordinator.async_set_current_limit(amps) is True
+    assert sim.stored_default_limit == 24.0
+    assert sim.poisoned is False
+    assert "ClearChargingProfile" not in sim.sent_actions
 
 
 async def test_issue14_duplicate_without_clear_poisons_transaction(sim_setup):
