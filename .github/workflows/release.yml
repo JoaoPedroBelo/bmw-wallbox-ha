@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  # Started by publish.yml on the tag it creates.
+  workflow_dispatch:
 
 permissions:
   contents: write

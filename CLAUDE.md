@@ -61,7 +61,10 @@ Or via Make: `make lint`, `make format`, `make test`, `make coverage`, `make che
 
 - Conventional commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `perf:`, `ci:`).
 - **No AI attribution** anywhere. **No commits unless explicitly asked.**
-- Releases: bump `custom_components/bmw_wallbox/manifest.json`, add a `CHANGELOG.md` entry, tag `vX.Y.Z` (the tag must match the manifest version — enforced by `release.yml`).
+- Releases: bump `custom_components/bmw_wallbox/manifest.json` and add a `CHANGELOG.md` entry
+  in the same pull request. Merging it publishes by itself: `publish.yml` creates the
+  `vX.Y.Z` tag and runs `release.yml`. Never push the tag by hand and never ask anyone
+  to. If a release is missing, run the Publish workflow on `main`.
 
 ## Claude Code setup (`.claude/`)
 

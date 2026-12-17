@@ -1,0 +1,42 @@
+name: Publish
+
+# A new version on main publishes itself: this creates the vX.Y.Z tag and starts
+# release.yml on it. No tag is pushed by hand.
+
+on:
+  push:
+    branches: [main]
+    paths: ["custom_components/bmw_wallbox/manifest.json"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency: publish
+
+jobs:
+  publish:
+    name: Tag the new version
+    if: github.ref == 'refs/heads/main' && !github.event.repository.fork
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Tag and start the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(jq -r .version custom_components/bmw_wallbox/manifest.json)
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$VERSION' is not a plain X.Y.Z version"
+            exit 1
+          fi
+          TAG="v$VERSION"
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then
+            echo "$TAG already exists, nothing to publish"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          # A tag created with the workflow token starts no other workflow, so start it here.
+          gh workflow run release.yml --ref "$TAG"
