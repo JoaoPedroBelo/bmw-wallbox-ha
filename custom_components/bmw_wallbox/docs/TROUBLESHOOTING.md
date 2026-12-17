@@ -287,7 +287,7 @@ Home Assistant history gives the timeline).
 
 **Status:** the trigger is not confirmed. Up to 2.0.4, pause and resume were the
 only paths that wiped every charging profile (`ClearChargingProfile`) in the middle
-of a session before installing a new one. Since 2.0.5-beta.1 they replace the profile
+of a session before installing a new one. Since 2.0.5 they replace the profile
 in place, like a normal limit change. This has not been confirmed on hardware yet.
 
 **Workaround:** an automation that presses `button.reboot_wallbox` when the
