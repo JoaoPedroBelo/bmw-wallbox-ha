@@ -50,23 +50,6 @@
       "Bash(git commit *)",
       "Bash(gh *)"
     ],
-    "ask": [
-      "Bash(rm *)",
-      "Bash(rmdir *)",
-      "Bash(pip install *)",
-      "Bash(git push *)",
-      "Bash(git reset *)",
-      "Bash(git checkout -- *)",
-      "Bash(git restore *)",
-      "Bash(git clean *)",
-      "Bash(git branch -D *)",
-      "Bash(git rebase *)",
-      "Bash(docker *)",
-      "Bash(kill *)",
-      "Bash(killall *)",
-      "Bash(chmod *)",
-      "Bash(chown *)"
-    ],
     "deny": []
   },
   "respectGitignore": true,
