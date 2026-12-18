@@ -738,6 +738,32 @@ async def test_start_charging_timeout(coordinator):
     assert "timed out" in result["message"].lower()
 
 
+async def test_rfid_token_is_never_logged(coordinator, caplog):
+    """The RFID token stays out of the log: users post their logs in issues."""
+    token = "04A1B2C3D4E5F6"
+    coordinator.config["rfid_token"] = token
+    coordinator.charge_point = MagicMock()
+    coordinator.charge_point.call = AsyncMock(side_effect=TimeoutError())
+    coordinator.current_transaction_id = None
+
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch("custom_components.bmw_wallbox.coordinator.ssl.SSLContext"),
+        patch(
+            "custom_components.bmw_wallbox.coordinator.websockets.serve",
+            new=AsyncMock(),
+        ),
+    ):
+        await coordinator.async_start_server()
+        await coordinator.async_start_charging()
+
+    sent = coordinator.charge_point.call.call_args.args[0]
+    assert sent.id_token.id_token == token
+    assert "RFID token: configured" in caplog.text
+    assert token[:4] not in caplog.text
+    assert token[-4:] not in caplog.text
+
+
 async def test_pause_charging_timeout(coordinator):
     """Test pause charging handles timeout."""
     mock_charge_point = MagicMock()

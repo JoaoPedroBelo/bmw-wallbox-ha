@@ -839,13 +839,11 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
 
     async def async_start_server(self) -> None:
         """Start the OCPP WebSocket server."""
-        rfid = self.config.get("rfid_token", "")
+        # Never log the RFID token, not even in part: users post these logs
         _LOGGER.info(
             "Starting OCPP server on port %s (RFID token: %s)",
             self.config["port"],
-            f"{rfid[:4]}...{rfid[-4:]}"
-            if len(rfid) > 8
-            else ("configured" if rfid else "not configured"),
+            "configured" if self.config.get("rfid_token") else "not configured",
         )
 
         # Setup SSL context - load_cert_chain is blocking, run in executor
@@ -1084,7 +1082,7 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
             # Use configured RFID token if available, otherwise no authorization
             rfid_token = self.config.get("rfid_token", "")
             if rfid_token:
-                _LOGGER.info("Using RFID token: %s", rfid_token)
+                _LOGGER.info("Using the configured RFID token")
                 id_token = IdTokenType(
                     id_token=rfid_token,
                     type=IdTokenEnumType.local,

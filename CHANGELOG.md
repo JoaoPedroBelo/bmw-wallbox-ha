@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.6] - 2026-12-18
+
+### Security
+
+- **The RFID token is no longer written to the Home Assistant log.**
+
+  - *Impact:* Starting a session wrote the configured RFID token in full, and the
+    server start wrote part of it, at `info` level. Anyone who shared a log could
+    share the token with it.
+  - *Fix:* The log now only says whether a token is configured.
+  - *Still true:* with `ocpp: debug` enabled, the OCPP library logs the raw messages,
+    which include the token. Remove `idToken` values before you post a debug log.
+    If you already posted a log with your token in it, delete the file.
+
 ## [2.0.5] - 2026-12-17
 
 Not tested on real hardware: the change below is covered by the automated tests and

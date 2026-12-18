@@ -15,6 +15,9 @@ logger:
 
 After adding, restart Home Assistant.
 
+**Before you post a log:** `ocpp: debug` writes the raw OCPP messages. Remove the
+`idToken` values (your RFID token or the car's MAC address) and serial numbers first.
+
 ### View Logs
 
 **Home Assistant UI:**
