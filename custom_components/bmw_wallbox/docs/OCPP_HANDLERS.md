@@ -637,7 +637,8 @@ response = await self._ocpp_call(
 
 `async_get_variable(component, variable)` reads a device-model value (used on
 connect for the hardware `MaxCurrent` → `sensor.max_charging_current` and
-`StatusLedBrightness` → `number.led_brightness`).
+`StatusLedBrightness` → `number.led_brightness`). The connect read is retried a few
+times (`CONFIG_READ_DELAYS`) until `MaxCurrent` is known.
 
 ---
 

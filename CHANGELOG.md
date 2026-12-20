@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.7] - 2026-12-20
+
+### Fixed
+
+- **The wallbox maximum current is read again if the first try fails.** Before, one
+  failed read left `sensor.max_charging_current` unknown and the "Maximum Current (A)"
+  option going up to 63 A until the wallbox reconnected. Not tested on a real wallbox.
+
 ## [2.0.6] - 2026-12-18
 
 ### Security
