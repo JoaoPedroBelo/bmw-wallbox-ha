@@ -227,6 +227,8 @@ entry.data: dict[str, Any] = {
     # Optional, default: ""
     # Used in RequestStartTransaction
     # Constant: CONF_RFID_TOKEN
+    "allowed_address": str,  # IP address or network of the wallbox ("" = any)
+    # Options only. Constant: CONF_ALLOWED_ADDRESS
     "max_current": int,  # Maximum allowed current (A)
     # Default: 32
     # Validation: 6-32

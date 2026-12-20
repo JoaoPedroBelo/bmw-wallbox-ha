@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .const import DOMAIN
-from .coordinator import BMWWallboxCoordinator
+from .coordinator import BMWWallboxCoordinator, id_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     config = {**entry.data, **entry.options}
 
     # Create coordinator
-    coordinator = BMWWallboxCoordinator(hass, config)
+    coordinator = BMWWallboxCoordinator(hass, config, entry.entry_id)
 
     # Store coordinator
     hass.data.setdefault(DOMAIN, {})
@@ -92,3 +92,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN].pop(entry.entry_id)
 
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Forget the remembered wallbox id when the integration is removed."""
+    await id_store(hass, entry.entry_id).async_remove()

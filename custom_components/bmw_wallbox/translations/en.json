@@ -33,9 +33,16 @@
         "data": {
           "rfid_token": "RFID Token (Optional)",
           "max_current": "Maximum Current (A)",
-          "scan_interval": "Meter Polling Interval (seconds)"
+          "scan_interval": "Meter Polling Interval (seconds)",
+          "allowed_address": "Allowed address (optional)"
+        },
+        "data_description": {
+          "allowed_address": "IP address or network of the wallbox, for example 192.168.1.50 or 192.168.1.0/24. Connections from anywhere else are refused. Leave empty to allow any address."
         }
       }
+    },
+    "error": {
+      "invalid_address": "Not a valid IP address or network"
     }
   }
 }

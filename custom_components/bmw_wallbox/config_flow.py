@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 from typing import Any
@@ -13,6 +14,7 @@ from homeassistant.exceptions import HomeAssistantError
 import voluptuous as vol
 
 from .const import (
+    CONF_ALLOWED_ADDRESS,
     CONF_CHARGE_POINT_ID,
     CONF_MAX_CURRENT,
     CONF_PORT,
@@ -127,10 +129,21 @@ class OptionsFlow(config_entries.OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Manage the options."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            address = user_input.get(CONF_ALLOWED_ADDRESS, "").strip()
+            try:
+                if address:
+                    ipaddress.ip_network(address, strict=False)
+            except ValueError:
+                errors[CONF_ALLOWED_ADDRESS] = "invalid_address"
+            else:
+                data = {**user_input, CONF_ALLOWED_ADDRESS: address}
+                return self.async_create_entry(title="", data=data)
 
-        current_rfid = self.config_entry.options.get(
+        # After an error the form keeps what was typed
+        saved = {**self.config_entry.options, **(user_input or {})}
+        current_rfid = saved.get(
             CONF_RFID_TOKEN,
             self.config_entry.data.get(CONF_RFID_TOKEN, ""),
         )
@@ -146,7 +159,7 @@ class OptionsFlow(config_entries.OptionsFlow):
         wallbox_max = coordinator.data.get("max_current_a") if coordinator else None
         max_ceiling = int(wallbox_max) if wallbox_max else 63
 
-        configured_max = self.config_entry.options.get(
+        configured_max = saved.get(
             CONF_MAX_CURRENT,
             int(wallbox_max)
             if wallbox_max
@@ -154,7 +167,7 @@ class OptionsFlow(config_entries.OptionsFlow):
         )
         # Never present a default above the ceiling the box allows.
         current_max = max(6, min(int(configured_max), max_ceiling))
-        current_scan = self.config_entry.options.get(
+        current_scan = saved.get(
             CONF_SCAN_INTERVAL,
             self.config_entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
         )
@@ -170,6 +183,14 @@ class OptionsFlow(config_entries.OptionsFlow):
                     vol.Optional(CONF_SCAN_INTERVAL, default=current_scan): vol.All(
                         vol.Coerce(int), vol.Range(min=5, max=60)
                     ),
+                    # A suggested value, not a default: a default cannot be cleared
+                    vol.Optional(
+                        CONF_ALLOWED_ADDRESS,
+                        description={
+                            "suggested_value": saved.get(CONF_ALLOWED_ADDRESS, "")
+                        },
+                    ): str,
                 }
             ),
+            errors=errors,
         )

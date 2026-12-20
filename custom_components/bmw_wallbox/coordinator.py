@@ -10,11 +10,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
+import ipaddress
 import logging
 import ssl
 from typing import Any
+from urllib.parse import unquote
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from ocpp.routing import on
 from ocpp.v201 import ChargePoint as cp, call, call_result
@@ -43,6 +47,8 @@ from ocpp.v201.enums import (
 import websockets
 
 from .const import (
+    CONF_ALLOWED_ADDRESS,
+    CONF_CHARGE_POINT_ID,
     CONF_MAX_CURRENT,
     CONF_SCAN_INTERVAL,
     DEFAULT_MAX_CURRENT,
@@ -72,6 +78,27 @@ OCPP_CALL_BACKSTOP_TIMEOUT = 30.0
 
 # Waits (seconds) before each attempt to read the device-model config on connect
 CONFIG_READ_DELAYS = (6, 30, 60, 300, 900)
+
+# How long the current connection has to answer a ping before another address may
+# replace it. Below the 10 s the websockets server allows for a handshake.
+CONNECTION_PING_TIMEOUT = 8.0
+
+
+def id_store(hass: HomeAssistant, entry_id: str) -> Store:
+    """Storage for the id the wallbox of a config entry connects with."""
+    return Store(hass, 1, f"{DOMAIN}.{entry_id}")
+
+
+def _id_from_path(path: str) -> str:
+    """Charge point id in a connection path: last segment, decoded."""
+    segments = [part for part in path.split("?", 1)[0].split("/") if part]
+    return unquote(segments[-1]).strip().upper() if segments else ""
+
+
+def _client_address(connection: Any) -> str | None:
+    """IP address of the client, or None when it is not known."""
+    remote = getattr(connection, "remote_address", None)
+    return remote[0] if isinstance(remote, tuple) and remote else None
 
 
 def _ocpp_utc_now() -> str:
@@ -675,6 +702,7 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         self,
         hass: HomeAssistant,
         config: dict[str, Any],
+        entry_id: str | None = None,
     ) -> None:
         """Initialize."""
         scan_interval = config.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
@@ -688,6 +716,19 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         self.config = config
         self.server = None
         self.charge_point: WallboxChargePoint | None = None
+        # Which client is the wallbox (see _refusal_reason)
+        self._configured_id = _id_from_path(config.get(CONF_CHARGE_POINT_ID, ""))
+        self._known_id: str | None = None
+        self._id_store = id_store(hass, entry_id) if entry_id else None
+        allowed = config.get(CONF_ALLOWED_ADDRESS)
+        self._allowed_network = (
+            ipaddress.ip_network(allowed, strict=False) if allowed else None
+        )
+        self._connection: Any = None
+        self._connection_id: str | None = None
+        self._connection_address: str | None = None
+        self._connect_lock = asyncio.Lock()
+        self._refused: set[tuple[str, str | None, str]] = set()
         self.current_transaction_id: str | None = None
         self.device_info: dict[str, Any] = {}
         # Serialises every outbound OCPP call (see _ocpp_call, issue #14).
@@ -857,56 +898,171 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
             self.config["ssl_key"],
         )
 
-        async def on_connect(websocket):
-            """Handle new wallbox connection."""
-            # Get path from websocket for newer websockets library
-            path = (
-                websocket.request.path
-                if hasattr(websocket, "request")
-                else websocket.path
-            )
-            charge_point_id = path.strip("/")
-            _LOGGER.info("Wallbox connected: %s", charge_point_id)
-
-            self.charge_point = WallboxChargePoint(charge_point_id, websocket, self)
-            self.data["connected"] = True
-            self.async_set_updated_data(self.data)
-
-            # Request meter values on connect to get current energy
-            asyncio.create_task(self._request_meter_values_on_connect())
-
-            # Configure wallbox for pause/resume support
-            asyncio.create_task(self.async_configure_wallbox_for_pause_resume())
-
-            # Recover transaction state (id_token, transaction_id) after HA restart
-            asyncio.create_task(self._recover_transaction_on_connect())
-
-            # Install TxDefaultProfile so the first session starts at the limit
-            asyncio.create_task(self._apply_default_limit_on_connect())
-
-            # Read installed profiles for the stuck-TxProfile diagnostic (issue #25)
-            asyncio.create_task(self._get_profiles_on_connect())
-
-            # Read device-model config (hardware max current, LED brightness)
-            asyncio.create_task(self._read_config_on_connect())
-
-            try:
-                await self.charge_point.start()
-            except websockets.exceptions.ConnectionClosed:
-                _LOGGER.warning("Wallbox disconnected: %s", charge_point_id)
-                self.data["connected"] = False
-                self.async_set_updated_data(self.data)
+        await self._load_known_id()
 
         # Start server
         self.server = await websockets.serve(
-            on_connect,
+            self._on_connect,
             "0.0.0.0",
             self.config["port"],
             subprotocols=["ocpp2.0.1"],
             ssl=ssl_context,
+            process_request=self._process_request,
         )
 
         _LOGGER.info("OCPP server started successfully")
+
+    async def _load_known_id(self) -> None:
+        """Load the id the wallbox connected with before."""
+        if self._id_store and (stored := await self._id_store.async_load()):
+            self._known_id = stored.get("charge_point_id")
+
+    async def _save_known_id(self) -> None:
+        """Keep the accepted id across restarts: other ids are refused.
+
+        The configured id was never compared before 2.1.0, so an installation
+        may work with an id that is written differently. The first wallbox is
+        therefore accepted and remembered; the configured id always wins over it.
+        """
+        if self._known_id != self._configured_id:
+            _LOGGER.warning(
+                "The wallbox connected with the id %.64r, which is not the configured "
+                "Charge Point ID. It is accepted and remembered; other ids are refused",
+                self._known_id,
+            )
+        if self._id_store:
+            try:
+                await self._id_store.async_save({"charge_point_id": self._known_id})
+            except Exception as err:
+                _LOGGER.warning("Could not save the wallbox id: %s", err)
+
+    async def _current_connection_alive(self) -> bool:
+        """Ping the current connection."""
+        if self._connection is None:
+            return False
+        try:
+            async with asyncio.timeout(CONNECTION_PING_TIMEOUT):
+                await (await self._connection.ping())
+        except Exception:
+            return False
+        return True
+
+    async def _refusal_reason(
+        self, charge_point_id: str, address: str | None
+    ) -> str | None:
+        """Why this client may not be the wallbox, or None to accept it."""
+        allowed = self._allowed_network
+        if allowed and (
+            address is None or ipaddress.ip_address(address) not in allowed
+        ):
+            return "its address is not the allowed one"
+
+        is_configured = charge_point_id == self._configured_id
+        if not is_configured and self._known_id not in (None, charge_point_id):
+            return "its id is not the Charge Point ID of this wallbox"
+
+        # A reconnect comes from the same address and is accepted at once, even
+        # while the old connection still looks open.
+        if self._connection is None or address == self._connection_address:
+            return None
+        if is_configured and self._connection_id != self._configured_id:
+            return None
+        if await self._current_connection_alive():
+            return "the wallbox is already connected from another address"
+        return None
+
+    def _log_refused(
+        self, charge_point_id: str, address: str | None, reason: str
+    ) -> None:
+        """Warn once per client and reason, then only at debug level."""
+        key = (charge_point_id, address, reason)
+        first = key not in self._refused and len(self._refused) < 50
+        if first:
+            self._refused.add(key)
+        _LOGGER.log(
+            logging.WARNING if first else logging.DEBUG,
+            "Refused a connection from %s with the id %.64r: %s",
+            address,
+            charge_point_id,
+            reason,
+        )
+
+    async def _process_request(self, connection: Any, request: Any) -> Any:
+        """Refuse a client in the HTTP handshake, before any OCPP object exists."""
+        if isinstance(connection, str):
+            # Old websockets API (path, headers): no address here, _on_connect checks
+            return None
+        charge_point_id = _id_from_path(request.path)
+        address = _client_address(connection)
+        reason = await self._refusal_reason(charge_point_id, address)
+        if reason is None:
+            return None
+        self._log_refused(charge_point_id, address, reason)
+        return connection.respond(HTTPStatus.FORBIDDEN, "Not accepted\n")
+
+    async def _on_connect(self, websocket: Any) -> None:
+        """Handle a new wallbox connection."""
+        # Get path from websocket for newer websockets library
+        path = (
+            websocket.request.path if hasattr(websocket, "request") else websocket.path
+        )
+        charge_point_id = _id_from_path(path)
+        address = _client_address(websocket)
+
+        # Checked again: two clients can pass the handshake at the same time
+        async with self._connect_lock:
+            reason = await self._refusal_reason(charge_point_id, address)
+            if reason is None:
+                replaced = self._connection
+                self._connection = websocket
+                self._connection_id = charge_point_id
+                self._connection_address = address
+                new_id = self._known_id != charge_point_id
+                self._known_id = charge_point_id
+                charge_point = WallboxChargePoint(charge_point_id, websocket, self)
+                self.charge_point = charge_point
+        if reason is not None:
+            self._log_refused(charge_point_id, address, reason)
+            await websocket.close(1008, "Not accepted")
+            return
+
+        _LOGGER.info("Wallbox connected: %s", charge_point_id)
+        self.data["connected"] = True
+        self.async_set_updated_data(self.data)
+
+        # Request meter values on connect to get current energy
+        asyncio.create_task(self._request_meter_values_on_connect())
+
+        # Configure wallbox for pause/resume support
+        asyncio.create_task(self.async_configure_wallbox_for_pause_resume())
+
+        # Recover transaction state (id_token, transaction_id) after HA restart
+        asyncio.create_task(self._recover_transaction_on_connect())
+
+        # Install TxDefaultProfile so the first session starts at the limit
+        asyncio.create_task(self._apply_default_limit_on_connect())
+
+        # Read installed profiles for the stuck-TxProfile diagnostic (issue #25)
+        asyncio.create_task(self._get_profiles_on_connect())
+
+        # Read device-model config (hardware max current, LED brightness)
+        asyncio.create_task(self._read_config_on_connect())
+
+        if new_id:
+            asyncio.create_task(self._save_known_id())
+        if replaced is not None:
+            asyncio.create_task(replaced.close())
+
+        try:
+            await charge_point.start()
+        except websockets.exceptions.ConnectionClosed:
+            _LOGGER.warning("Wallbox disconnected: %s", charge_point_id)
+        finally:
+            # A late close of a replaced connection must not touch the new one
+            if self._connection is websocket:
+                self._connection = None
+                self.data["connected"] = False
+                self.async_set_updated_data(self.data)
 
     async def _request_meter_values_on_connect(self) -> None:
         """Request meter values after wallbox connects."""

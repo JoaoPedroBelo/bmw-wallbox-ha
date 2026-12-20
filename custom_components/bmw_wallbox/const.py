@@ -11,6 +11,7 @@ CONF_SSL_KEY: Final = "ssl_key"
 CONF_CHARGE_POINT_ID: Final = "charge_point_id"
 CONF_RFID_TOKEN: Final = "rfid_token"
 CONF_MAX_CURRENT: Final = "max_current"
+CONF_ALLOWED_ADDRESS: Final = "allowed_address"
 CONF_SCAN_INTERVAL: Final = "scan_interval"
 
 # Defaults
