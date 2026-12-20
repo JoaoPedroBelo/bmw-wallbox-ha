@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-20
+
+### Added
+
+- **"Allowed address" option.** Give the IP address or network of your wallbox and
+  connections from anywhere else are refused. Empty means any address, as before.
+
+### Changed
+
+- **Stricter connection check.** Once your wallbox has connected, only that Charge Point ID
+  is accepted, and another device cannot take over while the wallbox is connected. If your
+  wallbox uses a different id than the one configured, it keeps working and the log tells
+  you which id it uses.
+
+### Fixed
+
+- The wallbox no longer shows as offline when an old connection closes after a reconnect.
+
 ## [2.0.7] - 2026-12-20
 
 ### Fixed

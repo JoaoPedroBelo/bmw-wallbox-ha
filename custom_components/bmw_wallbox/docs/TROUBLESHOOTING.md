@@ -329,6 +329,22 @@ balancing / dynamic charging). A static limit is unaffected.
 
 ---
 
+### Issue: "Refused a connection from ..." in the log
+
+The integration accepts one wallbox. The warning names the address and the id of the
+client it refused, and why:
+
+- **its id is not the Charge Point ID of this wallbox**: the first id that connects is
+  remembered, and the configured Charge Point ID always wins over it. If you replaced the
+  wallbox, or changed its id, remove the integration and add it again.
+- **its address is not the allowed one**: correct or empty "Allowed address" in the
+  integration options. Use the address shown in the warning: behind a proxy or Docker
+  bridge it is not the wallbox's own.
+- **the wallbox is already connected from another address**: accepted as soon as the old
+  connection stops answering.
+
+---
+
 ### Issue: Stuck Transaction / Cannot Start Charging
 
 **Symptoms:**

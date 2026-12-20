@@ -71,7 +71,9 @@ async def test_async_setup_entry(mock_hass, mock_config_entry):
 
         # Verify coordinator was created with merged config (data + options)
         mock_coordinator_class.assert_called_once_with(
-            mock_hass, {**mock_config_entry.data, **mock_config_entry.options}
+            mock_hass,
+            {**mock_config_entry.data, **mock_config_entry.options},
+            mock_config_entry.entry_id,
         )
 
         # Verify server was started

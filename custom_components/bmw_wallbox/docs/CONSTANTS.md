@@ -30,6 +30,7 @@ Used in `config_flow.py` for config entry data.
 | `CONF_SSL_KEY` | `"ssl_key"` | Path to SSL private key file |
 | `CONF_CHARGE_POINT_ID` | `"charge_point_id"` | Wallbox identifier string |
 | `CONF_RFID_TOKEN` | `"rfid_token"` | RFID token for authorization |
+| `CONF_ALLOWED_ADDRESS` | `"allowed_address"` | IP address or network the wallbox may connect from |
 | `CONF_MAX_CURRENT` | `"max_current"` | Maximum charging current (A) |
 
 **Access pattern:**
