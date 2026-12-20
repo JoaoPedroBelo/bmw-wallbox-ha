@@ -70,6 +70,9 @@ _LOGGER = logging.getLogger(__name__)
 OCPP_RESPONSE_TIMEOUT = 20.0
 OCPP_CALL_BACKSTOP_TIMEOUT = 30.0
 
+# Waits (seconds) before each attempt to read the device-model config on connect
+CONFIG_READ_DELAYS = (6, 30, 60, 300, 900)
+
 
 def _ocpp_utc_now() -> str:
     """Current UTC time as an OCPP dateTime (RFC 3339, 'Z' suffix, seconds).
@@ -920,23 +923,37 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
             await self.async_get_charging_profiles()
 
     async def _read_config_on_connect(self) -> None:
-        """Read slow-changing device-model config once after connect.
+        """Read slow-changing device-model config after connect.
 
         The hardware max current (the real ceiling for load management) and the
         LED brightness (issue #25 / feature #5). GetVariables is a plain read.
+        Retried a few times until the max current is known: after a single failed
+        read it stayed unknown until the next reconnect.
         """
-        await asyncio.sleep(6)
-        if not self.charge_point:
-            return
-        max_a = await self.async_get_variable("ChargingStation", "MaxCurrent")
-        if max_a is not None:
-            with contextlib.suppress(ValueError, TypeError):
-                self.data["max_current_a"] = float(max_a)
-        led = await self.async_get_variable("StatusLED", "brightness")
-        if led is not None:
-            with contextlib.suppress(ValueError, TypeError):
-                self.data["led_brightness"] = int(float(led))
-        self.async_set_updated_data(self.data)
+        charge_point = self.charge_point
+        for delay in CONFIG_READ_DELAYS:
+            await asyncio.sleep(delay)
+            # Gone, or replaced by a newer connection that does its own reads
+            if (
+                not charge_point
+                or self.charge_point is not charge_point
+                or not self.data.get("connected")
+            ):
+                return
+            max_read = False
+            max_a = await self.async_get_variable("ChargingStation", "MaxCurrent")
+            if max_a is not None:
+                with contextlib.suppress(ValueError, TypeError):
+                    self.data["max_current_a"] = float(max_a)
+                    max_read = True
+            led = await self.async_get_variable("StatusLED", "brightness")
+            if led is not None:
+                with contextlib.suppress(ValueError, TypeError):
+                    self.data["led_brightness"] = int(float(led))
+            self.async_set_updated_data(self.data)
+            if max_read:
+                return
+            _LOGGER.debug("Wallbox max current not read yet")
 
     async def async_get_variable(self, component: str, variable: str) -> str | None:
         """Read a single device-model variable via GetVariables (OCPP 2.0.1)."""

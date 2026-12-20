@@ -12,6 +12,7 @@ from ocpp.v201.enums import ChargingProfilePurposeEnumType, MessageTriggerEnumTy
 import pytest
 
 from custom_components.bmw_wallbox.coordinator import (
+    CONFIG_READ_DELAYS,
     OCPP_CALL_BACKSTOP_TIMEOUT,
     OCPP_RESPONSE_TIMEOUT,
     PROFILE_START_BACKDATE,
@@ -1839,3 +1840,54 @@ async def test_get_variable_returns_none_when_rejected(coordinator):
     coordinator.charge_point = mock_cp
 
     assert await coordinator.async_get_variable("ChargingStation", "Nope") is None
+
+
+async def _run_config_read(coordinator, values):
+    """Run the connect read with MaxCurrent answering ``values`` in turn."""
+    coordinator.charge_point = MagicMock()
+    coordinator.data["connected"] = True
+    answers = iter(values)
+    reads = []
+
+    async def get_variable(component, variable):
+        if variable != "MaxCurrent":
+            return None
+        reads.append(variable)
+        return next(answers)
+
+    coordinator.async_get_variable = get_variable
+    with patch(
+        "custom_components.bmw_wallbox.coordinator.asyncio.sleep", new=AsyncMock()
+    ):
+        await coordinator._read_config_on_connect()
+    return len(reads)
+
+
+async def test_max_current_read_is_retried_until_known(coordinator):
+    """A failed first read does not leave the max current unknown."""
+    assert await _run_config_read(coordinator, [None, "garbage", "25", "32"]) == 3
+    assert coordinator.data["max_current_a"] == 25.0
+
+
+async def test_max_current_read_gives_up(coordinator):
+    """A wallbox that never reports it is not asked forever."""
+    reads = await _run_config_read(coordinator, [None] * 20)
+    assert reads == len(CONFIG_READ_DELAYS)
+    assert coordinator.data.get("max_current_a") is None
+
+
+async def test_max_current_retry_stops_on_new_connection(coordinator):
+    """The retry of an old connection ends when the wallbox reconnects."""
+    coordinator.charge_point = MagicMock()
+    coordinator.data["connected"] = True
+    coordinator.async_get_variable = AsyncMock(return_value=None)
+
+    async def reconnect(_delay):
+        coordinator.charge_point = MagicMock()
+
+    with patch(
+        "custom_components.bmw_wallbox.coordinator.asyncio.sleep", new=reconnect
+    ):
+        await coordinator._read_config_on_connect()
+
+    coordinator.async_get_variable.assert_not_called()
