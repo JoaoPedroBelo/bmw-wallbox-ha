@@ -48,7 +48,12 @@ A comprehensive Home Assistant custom integration for BMW-branded wallboxes (Del
    - **SSL Key Path**: Path to your SSL private key (e.g., `/ssl/privkey.pem`)
    - **Charge Point ID**: Your wallbox's unique ID (format: `DE*BMW*XXXXXXXXXXXXXXXXX`)
    - **RFID Token** (optional): Authorization token
-   - **Maximum Current**: Maximum allowed current (6-32A)
+   - **Maximum Current**: Maximum allowed current (6-63 A; once the wallbox has connected, the
+     options cap it at the maximum the wallbox reports)
+
+Later, under **Configure** on the integration, you can change the RFID token, the maximum
+current, the polling interval and the **Allowed address** (the IP address or network of your
+wallbox; connections from anywhere else are refused, empty allows any address).
 
 ### Configure Your Wallbox
 
