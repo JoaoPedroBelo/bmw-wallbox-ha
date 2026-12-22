@@ -1385,6 +1385,7 @@ async def test_reconnect_keeps_limit_requested_before_recovery(coordinator):
 async def test_poll_sends_limit_requested_before_recovery(coordinator):
     """The poll sends a pending limit once the session is known."""
     coordinator.charge_point = MagicMock()
+    coordinator.data["connected"] = True
     coordinator.current_transaction_id = "tx-live"
     coordinator.data["current_limit"] = 6
     coordinator.limit_pending = True
@@ -1401,6 +1402,7 @@ async def test_poll_sends_limit_requested_before_recovery(coordinator):
 async def test_poll_pending_limit_rejected_adopts_enforced(coordinator):
     """A rejected pending limit is tried once, then the slider shows the truth."""
     coordinator.charge_point = MagicMock()
+    coordinator.data["connected"] = True
     coordinator.current_transaction_id = "tx-live"
     coordinator.data["current_limit"] = 6
     coordinator.limit_pending = True
@@ -1438,6 +1440,75 @@ async def test_apply_default_limit_on_connect_when_idle(coordinator):
 
     sent.assert_called_once()
     assert sent.call_args.args[0] == 10.0
+
+
+async def test_reconnect_waits_for_a_slow_session_recovery(coordinator):
+    """A session the wallbox reports late still gets no on-connect push.
+
+    Seen live: the wallbox reported its running session after the old 5 s wait,
+    and the configured maximum was pushed into it.
+    """
+    coordinator.charge_point = MagicMock()
+    coordinator.current_transaction_id = None
+    coordinator.data["current_limit"] = 28
+    coordinator._send_charging_profile = AsyncMock(return_value=True)
+    coordinator.async_get_composite_schedule = AsyncMock(return_value=6.0)
+    waits = 0
+
+    async def sleep(_delay):
+        nonlocal waits
+        waits += 1
+        if waits == 25:  # about 12 s after connect
+            coordinator.current_transaction_id = "tx-live"
+
+    with patch("asyncio.sleep", new=sleep):
+        await coordinator._apply_default_limit_on_connect()
+
+    coordinator._send_charging_profile.assert_not_called()
+    assert coordinator.data["current_limit"] == 6
+
+
+async def test_reconnect_idle_does_not_wait_the_full_time(coordinator):
+    """When the wallbox says there is no session, the limit is installed at once."""
+    coordinator.charge_point = MagicMock()
+    coordinator.current_transaction_id = None
+    coordinator.data["current_limit"] = 10
+    coordinator._no_session_to_recover = True
+    coordinator._send_charging_profile = AsyncMock(return_value=True)
+    sleep = AsyncMock()
+
+    with patch("asyncio.sleep", new=sleep):
+        await coordinator._apply_default_limit_on_connect()
+
+    coordinator._send_charging_profile.assert_called_once()
+    assert sleep.await_count == 1  # only the settle wait
+
+
+async def test_recovery_rejected_means_no_session(coordinator):
+    """A rejected recovery trigger tells the connect path the box is idle."""
+    coordinator.charge_point = MagicMock()
+    response = MagicMock()
+    response.status = "Rejected"
+    coordinator._ocpp_call = AsyncMock(return_value=response)
+
+    with patch("asyncio.sleep", new=AsyncMock()):
+        await coordinator._recover_transaction_on_connect()
+
+    assert coordinator._no_session_to_recover is True
+
+
+async def test_poll_skips_a_dead_connection(coordinator):
+    """No requests are sent while the wallbox is offline."""
+    coordinator.charge_point = MagicMock()
+    coordinator.current_transaction_id = "tx-live"
+    coordinator.data["connected"] = False
+    coordinator.async_trigger_meter_values = AsyncMock(return_value=False)
+    coordinator.async_get_composite_schedule = AsyncMock(return_value=None)
+
+    await coordinator._async_update_data()
+
+    coordinator.async_trigger_meter_values.assert_not_called()
+    coordinator.async_get_composite_schedule.assert_not_called()
 
 
 # ==============================================================================

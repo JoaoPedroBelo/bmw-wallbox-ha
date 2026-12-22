@@ -150,3 +150,18 @@ async def test_current_limit_no_transaction_tracks_without_send(
     # No active transaction -> nothing sent, value kept for the next start.
     mock_coordinator.async_set_current_limit.assert_not_called()
     assert mock_coordinator.data["current_limit"] == 24
+
+
+async def test_current_limit_set_while_wallbox_offline(
+    hass: HomeAssistant, mock_coordinator, mock_config_entry
+) -> None:
+    """Offline, a limit is kept and sent later, not reported as rejected."""
+    mock_coordinator.data["connected"] = False
+    mock_coordinator.limit_pending = False
+
+    number = BMWWallboxCurrentLimitNumber(mock_coordinator, mock_config_entry)
+    await number.async_set_native_value(20.0)
+
+    mock_coordinator.async_set_current_limit.assert_not_called()
+    assert mock_coordinator.data["current_limit"] == 20
+    assert mock_coordinator.limit_pending is True

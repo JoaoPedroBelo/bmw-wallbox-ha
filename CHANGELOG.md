@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] - 2026-12-22
+
+### Fixed
+
+- **A reconnect during a charge no longer sends the maximum current into it.** The
+  integration waited a fixed 5 seconds for the wallbox to report its running session. When
+  it answered later, the configured maximum was sent into the session, and the wallbox then
+  refused the next limits until it was rebooted (#14). It now waits for the wallbox's answer.
+- **No more requests to a wallbox that is offline.** The meter poll kept sending, and filled
+  the log with errors until the wallbox came back.
+- **A limit set while the wallbox is offline is sent when it is back,** instead of being
+  reported as rejected by the wallbox.
+
 ## [2.1.0] - 2026-12-20
 
 ### Added
