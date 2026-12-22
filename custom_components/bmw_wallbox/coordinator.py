@@ -79,6 +79,9 @@ OCPP_CALL_BACKSTOP_TIMEOUT = 30.0
 # Waits (seconds) before each attempt to read the device-model config on connect
 CONFIG_READ_DELAYS = (6, 30, 60, 300, 900)
 
+# Checks, 0.5 s apart, for the session recovered after a connect (30 s)
+ON_CONNECT_RECOVERY_CHECKS = 60
+
 # How long the current connection has to answer a ping before another address may
 # replace it. Below the 10 s the websockets server allows for a handshake.
 CONNECTION_PING_TIMEOUT = 8.0
@@ -729,6 +732,8 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         self._connection_address: str | None = None
         self._connect_lock = asyncio.Lock()
         self._refused: set[tuple[str, str | None, str]] = set()
+        # Set when the wallbox says there is no session to recover after a connect
+        self._no_session_to_recover = False
         self.current_transaction_id: str | None = None
         self.device_info: dict[str, Any] = {}
         # Serialises every outbound OCPP call (see _ocpp_call, issue #14).
@@ -823,7 +828,11 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         # When there's an active transaction, proactively request fresh meter values.
         # Some wallboxes don't include meter_value in TransactionEvent messages,
         # so we can't rely purely on push-based updates.
-        if self.charge_point and self.current_transaction_id:
+        if (
+            self.charge_point
+            and self.current_transaction_id
+            and self.data.get("connected")
+        ):
             if self.limit_pending and self.data.get("current_limit"):
                 # One attempt only: a rejected profile is not retried every poll.
                 self.limit_pending = False
@@ -1027,6 +1036,7 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
             return
 
         _LOGGER.info("Wallbox connected: %s", charge_point_id)
+        self._no_session_to_recover = False
         self.data["connected"] = True
         self.async_set_updated_data(self.data)
 
@@ -1166,6 +1176,7 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
                     "✅ Transaction recovery triggered - waiting for TransactionEvent"
                 )
             else:
+                self._no_session_to_recover = True
                 _LOGGER.info(
                     "No active transaction to recover (response: %s)", response.status
                 )
@@ -1881,9 +1892,12 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         # Gen 4 firmware rejects this post-reconnect re-push mid-session
         # (issue #14): one benign Rejected per reconnect. _recover_transaction_
         # on_connect runs in parallel and only sets current_transaction_id once
-        # the wallbox re-reports the transaction, so poll briefly before
-        # deciding the connection is genuinely idle.
-        for _ in range(10):
+        # the wallbox re-reports the transaction. Wait for that, or for the
+        # wallbox to say there is none: a fixed 5 s was too short when the box
+        # answered slowly, and the configured maximum went into a running session.
+        for _ in range(ON_CONNECT_RECOVERY_CHECKS):
+            if self._no_session_to_recover:
+                break
             if self.current_transaction_id:
                 _LOGGER.debug(
                     "Skipping on-connect TxDefaultProfile: transaction %s "

@@ -110,8 +110,13 @@ class BMWWallboxCurrentLimitNumber(CoordinatorEntity, NumberEntity):
         self.coordinator.data["current_limit"] = int_value
         self.coordinator.async_set_updated_data(self.coordinator.data)
 
-        # If there's an active transaction, also send to wallbox
-        if self.coordinator.current_transaction_id:
+        # If there's an active transaction, also send to wallbox. While the
+        # wallbox is offline nothing can be sent: keep it pending instead of
+        # reporting a rejection the wallbox never made.
+        if (
+            self.coordinator.current_transaction_id
+            and self.coordinator.data.get("connected") is not False
+        ):
             success = await self.coordinator.async_set_current_limit(int_value)
             if not success:
                 # The wallbox rejected it: revert so the slider reflects the
