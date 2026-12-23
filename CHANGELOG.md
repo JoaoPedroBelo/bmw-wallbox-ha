@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A reconnect during a charge no longer sends the maximum current into it.** The
   integration waited a fixed 5 seconds for the wallbox to report its running session. When
-  it answered later, the configured maximum was sent into the session, and the wallbox then
-  refused the next limits until it was rebooted (#14). It now waits for the wallbox's answer.
+  it answered later, the configured maximum was sent into the session. It now waits for the
+  wallbox's answer. This does not fix the refused limits after a pause and a resume (#14).
 - **No more requests to a wallbox that is offline.** The meter poll kept sending, and filled
   the log with errors until the wallbox came back.
 - **A limit set while the wallbox is offline is sent when it is back,** instead of being

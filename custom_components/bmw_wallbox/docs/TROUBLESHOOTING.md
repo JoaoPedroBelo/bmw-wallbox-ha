@@ -288,10 +288,10 @@ Home Assistant history gives the timeline).
 - No OCPP command recovers it (other ids, stack levels and profile purposes were
   all rejected in a live capture).
 
-**Status:** the trigger is not confirmed. Up to 2.0.4, pause and resume were the
-only paths that wiped every charging profile (`ClearChargingProfile`) in the middle
-of a session before installing a new one. Since 2.0.5 they replace the profile
-in place, like a normal limit change. This has not been confirmed on hardware yet.
+**Status:** not fixed. Seen on a real Delta Gen 4: a session that charges from the start
+accepts every limit change, while one that resumes from a 0 A pause can accept the resume
+and then reject every change once the car is charging. Replacing the profile in place
+(2.0.5) and not pushing a limit after a reconnect (2.1.1) did not remove this case.
 
 **Workaround:** an automation that presses `button.reboot_wallbox` when the
 enforced limit (`sensor.enforced_current_limit`) stays below the requested one for a
