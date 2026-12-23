@@ -92,6 +92,31 @@ def id_store(hass: HomeAssistant, entry_id: str) -> Store:
     return Store(hass, 1, f"{DOMAIN}.{entry_id}")
 
 
+# Seconds to wait for ReportChargingProfiles after GetChargingProfiles
+PROFILE_REPORT_WAIT = 5.0
+
+
+def _profile_summary(profile: dict) -> dict:
+    """The parts of a reported charging profile that explain a rejection."""
+
+    def get(data: dict, snake: str, camel: str) -> Any:
+        return data.get(snake, data.get(camel))
+
+    schedules = get(profile, "charging_schedule", "chargingSchedule") or [{}]
+    schedule = schedules[0] if isinstance(schedules, list) else schedules
+    periods = get(schedule, "charging_schedule_period", "chargingSchedulePeriod") or []
+    return {
+        "id": profile.get("id"),
+        "purpose": get(profile, "charging_profile_purpose", "chargingProfilePurpose"),
+        "stack_level": get(profile, "stack_level", "stackLevel"),
+        "kind": get(profile, "charging_profile_kind", "chargingProfileKind"),
+        "transaction_id": get(profile, "transaction_id", "transactionId"),
+        "valid_from": get(profile, "valid_from", "validFrom"),
+        "start": get(schedule, "start_schedule", "startSchedule"),
+        "limits": [p.get("limit") for p in periods],
+    }
+
+
 def _id_from_path(path: str) -> str:
     """Charge point id in a connection path: last segment, decoded."""
     segments = [part for part in path.split("?", 1)[0].split("/") if part]
@@ -732,6 +757,8 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         self._connection_address: str | None = None
         self._connect_lock = asyncio.Lock()
         self._refused: set[tuple[str, str | None, str]] = set()
+        # Session whose installed profiles were already logged after a rejection
+        self._profiles_logged_for: str | None = None
         # Set when the wallbox says there is no session to recover after a connect
         self._no_session_to_recover = False
         self.current_transaction_id: str | None = None
@@ -1739,6 +1766,13 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
                     )
                 else:
                     reason = f" (status_info={status_info})"
+            if self.current_transaction_id and (
+                self._profiles_logged_for != self.current_transaction_id
+            ):
+                # Once per session: what the wallbox has installed when it starts
+                # to refuse is the data needed to find the cause (issue #14).
+                self._profiles_logged_for = self.current_transaction_id
+                asyncio.create_task(self._log_installed_profiles())
             _LOGGER.warning(
                 "⚠️ %s (%sA) rejected by wallbox: %s%s",
                 purpose,
@@ -2030,6 +2064,22 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         except Exception as err:  # best-effort diagnostic
             _LOGGER.debug("GetChargingProfiles failed (OK to ignore): %s", err)
             return False
+
+    async def _log_installed_profiles(self) -> None:
+        """Log the charging profiles the wallbox has installed (issue #14)."""
+        if not await self.async_get_charging_profiles():
+            _LOGGER.warning("Could not read the installed charging profiles")
+            return
+        await asyncio.sleep(PROFILE_REPORT_WAIT)  # the report arrives on its own
+        summary = [
+            _profile_summary(p) for p in self.data.get("installed_profiles") or []
+        ]
+        _LOGGER.warning(
+            "Charging profiles installed on the wallbox after the rejection "
+            "(session %s): %s",
+            self.current_transaction_id,
+            summary or "none",
+        )
 
     async def async_set_led_brightness(self, brightness: int) -> bool:
         """Set LED brightness via SetVariables (0-100%).

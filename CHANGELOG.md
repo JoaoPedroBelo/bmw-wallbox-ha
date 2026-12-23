@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.2] - 2026-12-23
+
+### Added
+
+- **More information in the log when the wallbox refuses a limit.** On the first refusal in
+  a charging session, the integration asks the wallbox which charging profiles it has
+  installed and writes them to the log. This is to find the cause of the refused limits
+  after a pause and a resume (#14), which is still not fixed.
+
 ## [2.1.1] - 2026-12-22
 
 ### Fixed

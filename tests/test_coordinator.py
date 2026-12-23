@@ -1774,6 +1774,7 @@ async def test_limit_fails_when_txdefault_rejected(coordinator):
     mock_cp.call = AsyncMock(
         side_effect=_profile_response(set())  # reject everything
     )
+    coordinator._log_installed_profiles = AsyncMock()
     coordinator.charge_point = mock_cp
     coordinator.current_transaction_id = "tx-123"
 
@@ -1962,3 +1963,50 @@ async def test_max_current_retry_stops_on_new_connection(coordinator):
         await coordinator._read_config_on_connect()
 
     coordinator.async_get_variable.assert_not_called()
+
+
+async def test_first_rejection_logs_installed_profiles_once(coordinator, caplog):
+    """On the first refusal in a session the installed profiles are logged once."""
+    coordinator.charge_point = MagicMock()
+    coordinator.current_transaction_id = "tx-1"
+    rejected = MagicMock(status="Rejected", status_info=None)
+    coordinator._ocpp_call = AsyncMock(return_value=rejected)
+    coordinator._log_installed_profiles = AsyncMock()
+
+    assert await coordinator.async_set_current_limit(20) is False
+    assert await coordinator.async_set_current_limit(21) is False
+    await asyncio.sleep(0)
+
+    coordinator._log_installed_profiles.assert_awaited_once()
+
+
+async def test_installed_profiles_are_summarised(coordinator, caplog):
+    """The log shows id, purpose, stack level, transaction and limits."""
+    coordinator.current_transaction_id = "tx-1"
+
+    async def report():
+        coordinator.data["installed_profiles"] = [
+            {
+                "id": 998,
+                "stack_level": 0,
+                "charging_profile_purpose": "TxDefaultProfile",
+                "charging_profile_kind": "Absolute",
+                "charging_schedule": [
+                    {"charging_schedule_period": [{"start_period": 0, "limit": 0.0}]}
+                ],
+            },
+            {"id": 7, "stackLevel": 1, "chargingProfilePurpose": "TxProfile"},
+        ]
+        return True
+
+    coordinator.async_get_charging_profiles = report
+    with (
+        patch("custom_components.bmw_wallbox.coordinator.PROFILE_REPORT_WAIT", 0),
+        caplog.at_level(logging.WARNING),
+    ):
+        await coordinator._log_installed_profiles()
+
+    assert "'id': 998" in caplog.text
+    assert "'limits': [0.0]" in caplog.text
+    assert "'purpose': 'TxProfile'" in caplog.text
+    assert "tx-1" in caplog.text
