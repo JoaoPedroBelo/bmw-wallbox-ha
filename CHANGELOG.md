@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.3] - 2026-12-26
+
+### Changed
+
+- **A second start seconds after a resume is not sent to the wallbox again.** When the
+  start button is pressed again within a minute, with the same limit and nothing else sent
+  in between, the resume that was already accepted stands. Automations that press start
+  twice in a row no longer send the wallbox the same profile while the car is waking up.
+
+### Fixed
+
+- **A start refused by the wallbox is reported as refused.** When the wallbox refused the
+  resume of a running session, the integration sent a new start into that same session and
+  reported success while the limit had not been applied. It now reports the refusal.
+
+The refused limits after a pause (#14) are still not solved.
+
 ## [2.1.2] - 2026-12-23
 
 ### Added

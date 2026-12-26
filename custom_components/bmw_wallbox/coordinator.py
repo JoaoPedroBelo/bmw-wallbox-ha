@@ -14,6 +14,7 @@ from http import HTTPStatus
 import ipaddress
 import logging
 import ssl
+import time
 from typing import Any
 from urllib.parse import unquote
 
@@ -91,6 +92,10 @@ def id_store(hass: HomeAssistant, entry_id: str) -> Store:
     """Storage for the id the wallbox of a config entry connects with."""
     return Store(hass, 1, f"{DOMAIN}.{entry_id}")
 
+
+# A second resume to the same limit within this many seconds of an accepted one
+# is not sent again: the car may still be waking up (issue #14)
+RESUME_REPEAT_WINDOW = 60.0
 
 # Seconds to wait for ReportChargingProfiles after GetChargingProfiles
 PROFILE_REPORT_WAIT = 5.0
@@ -757,6 +762,9 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         self._connection_address: str | None = None
         self._connect_lock = asyncio.Lock()
         self._refused: set[tuple[str, str | None, str]] = set()
+        # (transaction, limit, monotonic time) of the last accepted resume, cleared
+        # by any other charging profile
+        self._last_resume: tuple[str | None, float, float] | None = None
         # Session whose installed profiles were already logged after a rejection
         self._profiles_logged_for: str | None = None
         # Set when the wallbox says there is no session to recover after a connect
@@ -1279,6 +1287,14 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
                 result["message"] = "Charging resumed! ⚡"
                 result["action"] = "resumed"
                 return result
+            if resume_result.get("rejected"):
+                # The session exists and the wallbox answered: starting another
+                # one into it does not help, and reported a false success.
+                result["message"] = (
+                    "The wallbox refused the current limit, so charging was not "
+                    "resumed. Rebooting the wallbox clears this (issue #14)."
+                )
+                return result
             _LOGGER.warning(
                 "Resume failed: %s - will try RequestStartTransaction",
                 resume_result["message"],
@@ -1640,6 +1656,22 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
 
         _LOGGER.info("Using transaction_id: %s", self.current_transaction_id)
 
+        last = self._last_resume
+        if (
+            last
+            and last[0] == self.current_transaction_id
+            and last[1] == float(current_limit)
+            and time.monotonic() - last[2] < RESUME_REPEAT_WINDOW
+        ):
+            _LOGGER.info(
+                "Resume to %sA was accepted %.0f s ago; not sent again",
+                current_limit,
+                time.monotonic() - last[2],
+            )
+            result["success"] = True
+            result["message"] = f"Charging resumed at {current_limit}A"
+            return result
+
         try:
             # No ClearChargingProfile first: the limit replaces the 0 A pause
             # profile (id 998) in place (issue #14, see async_pause_charging).
@@ -1655,6 +1687,11 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
             _LOGGER.info("Resume (TxDefault %sA) accepted=%s", current_limit, ok)
 
             if ok:
+                self._last_resume = (
+                    self.current_transaction_id,
+                    float(current_limit),
+                    time.monotonic(),
+                )
                 result["success"] = True
                 result["message"] = f"Charging resumed at {current_limit}A"
 
@@ -1665,6 +1702,7 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
 
                 asyncio.create_task(delayed_refresh())
             else:
+                result["rejected"] = True
                 result["message"] = "Resume rejected: TxDefaultProfile not accepted"
 
             return result
@@ -1708,6 +1746,7 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         Shared by the TxDefaultProfile (applies from the start of every session,
         no transaction needed) and TxProfile (active session) code paths.
         """
+        self._last_resume = None
         start_time = _profile_start_schedule()
 
         schedule = ChargingScheduleType(

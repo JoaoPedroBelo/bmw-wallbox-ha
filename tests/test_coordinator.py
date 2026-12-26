@@ -16,6 +16,7 @@ from custom_components.bmw_wallbox.coordinator import (
     OCPP_CALL_BACKSTOP_TIMEOUT,
     OCPP_RESPONSE_TIMEOUT,
     PROFILE_START_BACKDATE,
+    RESUME_REPEAT_WINDOW,
     BMWWallboxCoordinator,
     WallboxChargePoint,
     _compute_live_current,
@@ -2010,3 +2011,79 @@ async def test_installed_profiles_are_summarised(coordinator, caplog):
     assert "'limits': [0.0]" in caplog.text
     assert "'purpose': 'TxProfile'" in caplog.text
     assert "tx-1" in caplog.text
+
+
+_REAL_SLEEP = asyncio.sleep
+
+
+def _accepting_wallbox(coordinator):
+    """A wallbox that accepts every call; returns the call mock."""
+    accepted = MagicMock(status="Accepted", status_info=None)
+    coordinator.charge_point = MagicMock()
+    coordinator.current_transaction_id = "tx-1"
+    coordinator._ocpp_call = AsyncMock(return_value=accepted)
+    coordinator.async_trigger_meter_values = AsyncMock(return_value=True)
+    return coordinator._ocpp_call
+
+
+async def test_repeated_resume_is_not_sent_again(coordinator):
+    """A second start seconds after an accepted resume sends nothing."""
+    calls = _accepting_wallbox(coordinator)
+    with patch("asyncio.sleep", new=AsyncMock()):
+        first = await coordinator.async_resume_charging(28)
+        second = await coordinator.async_resume_charging(28)
+        await _REAL_SLEEP(0)  # let the delayed meter refresh finish
+
+    assert first["success"]
+    assert second["success"]
+    assert calls.await_count == 1
+
+
+async def test_resume_is_sent_again_after_another_profile(coordinator):
+    """Any other limit in between, or another limit, is sent normally."""
+    calls = _accepting_wallbox(coordinator)
+    with patch("asyncio.sleep", new=AsyncMock()):
+        await coordinator.async_resume_charging(28)
+        await coordinator.async_resume_charging(20)
+        await coordinator.async_set_current_limit(16)
+        await coordinator.async_resume_charging(20)
+        await _REAL_SLEEP(0)
+
+    assert calls.await_count == 4
+
+
+async def test_resume_is_sent_again_after_the_window(coordinator):
+    """After the window an identical resume is sent again."""
+    calls = _accepting_wallbox(coordinator)
+    with (
+        patch("asyncio.sleep", new=AsyncMock()),
+        patch("custom_components.bmw_wallbox.coordinator.time") as clock,
+    ):
+        clock.monotonic.side_effect = [1000.0] + [1000.0 + RESUME_REPEAT_WINDOW + 1] * 3
+        first = await coordinator.async_resume_charging(28)
+        second = await coordinator.async_resume_charging(28)
+        await _REAL_SLEEP(0)
+
+    assert first["success"]
+    assert second["success"]
+
+    assert calls.await_count == 2
+
+
+async def test_refused_resume_does_not_start_another_session(coordinator):
+    """When the wallbox refuses the resume, no RequestStartTransaction is sent
+    into the running session and the start is not reported as a success."""
+    coordinator.charge_point = MagicMock()
+    coordinator.current_transaction_id = "tx-1"
+    coordinator.data["charging_state"] = "SuspendedEV"
+    coordinator.data["power"] = 0
+    coordinator.async_resume_charging = AsyncMock(
+        return_value={"success": False, "rejected": True, "message": "Resume rejected"}
+    )
+    coordinator._ocpp_call = AsyncMock()
+
+    result = await coordinator.async_start_charging()
+
+    assert result["success"] is False
+    assert "refused" in result["message"]
+    coordinator._ocpp_call.assert_not_called()
