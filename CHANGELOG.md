@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.4] - 2026-12-28
+
+### Changed
+
+- **ISO 15118 charging-needs negotiation logged.** Each time the wallbox reports the car's
+  charging needs, the log shows the session, the charging state and a short summary (energy
+  transfer mode, EV min/max current, whether a departure time was set, not the time itself).
+  The log line written after the first refused limit (2.1.2) now also says how long before
+  it the last negotiation came. This is to find out what triggers the refused limits (#14),
+  which are still not solved.
+
 ## [2.1.3] - 2026-12-26
 
 ### Changed

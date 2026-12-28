@@ -101,6 +101,28 @@ RESUME_REPEAT_WINDOW = 60.0
 PROFILE_REPORT_WAIT = 5.0
 
 
+def _charging_needs_summary(needs: dict) -> dict:
+    """Short form of a NotifyEVChargingNeeds chargingNeeds for the log (#14)."""
+
+    def get(data: dict, snake: str, camel: str):
+        return data.get(snake, data.get(camel)) if isinstance(data, dict) else None
+
+    ac = get(needs, "ac_charging_parameters", "acChargingParameters") or {}
+    dc = get(needs, "dc_charging_parameters", "dcChargingParameters") or {}
+    summary = {
+        "energy_transfer": get(
+            needs, "requested_energy_transfer", "requestedEnergyTransfer"
+        ),
+        "has_departure_time": get(needs, "departure_time", "departureTime") is not None,
+    }
+    if ac:
+        summary["ac_min_current"] = get(ac, "ev_min_current", "evMinCurrent")
+        summary["ac_max_current"] = get(ac, "ev_max_current", "evMaxCurrent")
+    if dc:
+        summary["dc_max_current"] = get(dc, "ev_max_current", "evMaxCurrent")
+    return summary
+
+
 def _profile_summary(profile: dict) -> dict:
     """The parts of a reported charging profile that explain a rejection."""
 
@@ -660,6 +682,16 @@ class WallboxChargePoint(cp):
         OCPP session healthy. Same approach as NotifyEvent. See issue #14.
         """
         _LOGGER.debug("NotifyEVChargingNeeds received: %s", kwargs)
+        coordinator = self.coordinator
+        coordinator._last_charging_needs = time.monotonic()
+        _LOGGER.info(
+            "EV charging needs negotiated (session %s, state %s): %s",
+            coordinator.current_transaction_id,
+            coordinator.data.get("charging_state"),
+            _charging_needs_summary(
+                kwargs.get("charging_needs", kwargs.get("chargingNeeds")) or {}
+            ),
+        )
         return call_result.NotifyEVChargingNeeds(
             status=NotifyEVChargingNeedsStatusEnumType.accepted
         )
@@ -767,6 +799,8 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         self._last_resume: tuple[str | None, float, float] | None = None
         # Session whose installed profiles were already logged after a rejection
         self._profiles_logged_for: str | None = None
+        # monotonic time of the last NotifyEVChargingNeeds (issue #14)
+        self._last_charging_needs: float | None = None
         # Set when the wallbox says there is no session to recover after a connect
         self._no_session_to_recover = False
         self.current_transaction_id: str | None = None
@@ -2113,10 +2147,16 @@ class BMWWallboxCoordinator(DataUpdateCoordinator):
         summary = [
             _profile_summary(p) for p in self.data.get("installed_profiles") or []
         ]
+        needs = (
+            f"{time.monotonic() - self._last_charging_needs:.0f} s ago"
+            if self._last_charging_needs is not None
+            else "not seen"
+        )
         _LOGGER.warning(
             "Charging profiles installed on the wallbox after the rejection "
-            "(session %s): %s",
+            "(session %s, last EV charging needs %s): %s",
             self.current_transaction_id,
+            needs,
             summary or "none",
         )
 

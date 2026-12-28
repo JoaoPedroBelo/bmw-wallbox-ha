@@ -280,18 +280,23 @@ Home Assistant history gives the timeline).
 
 ---
 
-### Issue: Every limit is rejected after a pause and a resume, until reboot (#14)
+### Issue: Every limit is rejected once the car starts drawing, until reboot (#14)
 
 **Symptoms:**
-- After pausing (0 A) and resuming, every new limit is `Rejected` and the slider
-  reverts. It lasts until the wallbox reboots or the session ends.
+- When a waiting car starts to draw (after a pause, or on its own later in the same
+  session), every new limit is `Rejected` and the slider reverts. It lasts until the
+  wallbox reboots or the session ends.
 - No OCPP command recovers it (other ids, stack levels and profile purposes were
   all rejected in a live capture).
 
 **Status:** not fixed. Seen on a real Delta Gen 4: a session that charges from the start
 accepts every limit change, while one that resumes from a 0 A pause can accept the resume
-and then reject every change once the car is charging. Replacing the profile in place
+and then reject every change once the car is charging. It was also seen with no pause at
+all, when a car that was waiting started to draw on its own. Replacing the profile in place
 (2.0.5) and not pushing a limit after a reconnect (2.1.1) did not remove this case.
+Since 2.1.2 the first rejection in a session logs the profiles installed on the wallbox;
+since 2.1.4 every ISO 15118 charging-needs negotiation is logged too, with how long before
+the rejection the last one came.
 
 **Workaround:** an automation that presses `button.reboot_wallbox` when the
 enforced limit (`sensor.enforced_current_limit`) stays below the requested one for a

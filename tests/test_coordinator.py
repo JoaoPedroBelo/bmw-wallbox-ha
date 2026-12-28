@@ -19,6 +19,7 @@ from custom_components.bmw_wallbox.coordinator import (
     RESUME_REPEAT_WINDOW,
     BMWWallboxCoordinator,
     WallboxChargePoint,
+    _charging_needs_summary,
     _compute_live_current,
 )
 
@@ -2011,6 +2012,54 @@ async def test_installed_profiles_are_summarised(coordinator, caplog):
     assert "'limits': [0.0]" in caplog.text
     assert "'purpose': 'TxProfile'" in caplog.text
     assert "tx-1" in caplog.text
+    assert "last EV charging needs not seen" in caplog.text
+
+
+async def test_ev_charging_needs_logged_and_timed(charge_point, caplog):
+    """NotifyEVChargingNeeds is logged in short form and its time kept (#14)."""
+    coordinator = charge_point.coordinator
+    coordinator.current_transaction_id = "tx-1"
+    coordinator.data["charging_state"] = "SuspendedEV"
+    with caplog.at_level(logging.INFO):
+        await charge_point.on_notify_ev_charging_needs(
+            evse_id=1,
+            charging_needs={
+                "requested_energy_transfer": "AC_three_phase",
+                "departure_time": "2026-12-28T07:00:00Z",
+                "ac_charging_parameters": {
+                    "energy_amount": 10000,
+                    "ev_min_current": 6,
+                    "ev_max_current": 32,
+                    "ev_max_voltage": 230,
+                },
+            },
+        )
+
+    assert "EV charging needs negotiated (session tx-1, state SuspendedEV)" in (
+        caplog.text
+    )
+    assert "'energy_transfer': 'AC_three_phase'" in caplog.text
+    assert "'has_departure_time': True" in caplog.text
+    assert "'ac_max_current': 32" in caplog.text
+    assert "2026-12-28T07:00:00Z" not in caplog.text
+    assert coordinator._last_charging_needs is not None
+
+    coordinator.async_get_charging_profiles = AsyncMock(return_value=True)
+    coordinator.data["installed_profiles"] = []
+    caplog.clear()
+    with (
+        patch("custom_components.bmw_wallbox.coordinator.PROFILE_REPORT_WAIT", 0),
+        caplog.at_level(logging.WARNING),
+    ):
+        await coordinator._log_installed_profiles()
+    assert "last EV charging needs 0 s ago" in caplog.text
+
+
+def test_charging_needs_summary_camel_case():
+    """Raw camelCase payloads give the same summary."""
+    assert _charging_needs_summary(
+        {"requestedEnergyTransfer": "DC", "dcChargingParameters": {"evMaxCurrent": 100}}
+    ) == {"energy_transfer": "DC", "has_departure_time": False, "dc_max_current": 100}
 
 
 _REAL_SLEEP = asyncio.sleep
